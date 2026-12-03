@@ -1,0 +1,67 @@
+# Our Kitchen: meals, cooking and grocery planner for two
+
+A small app you install on both phones (Android and iPhone) to plan the week's meals together:
+
+- **Meal plan.** Plan breakfast, lunch and dinner for each day of the week. Set who cooks (you, your partner or both) and at what time, and tick meals off once they're cooked. You can also copy last week's plan.
+- **Groceries.** One shared shopping list, sorted by aisle. Tick items as you put them in the cart, and you see each other's changes live.
+- **Shopping trips.** Plan when you go shopping, where, and who goes.
+- **Recipes.** Save family recipes with their ingredients. When you plan a recipe, its ingredients go onto the grocery list in one tap. Or tap **Add week's ingredients** to add a whole week's ingredients at once.
+- **Calendar reminders.** The 📆 button adds a cooking slot or shopping trip to the phone's calendar, with a reminder 30 minutes before.
+- Works offline, has a dark mode, and has no ads or accounts. Backup export/import is in Settings.
+
+It's a Progressive Web App: plain HTML, CSS and JS with no build step. Each phone installs it from its browser, so no App Store is needed.
+
+---
+
+## 1. Put it online (GitHub Pages, free)
+
+This repository is public, so GitHub Pages can host it:
+
+1. On GitHub, open **Settings → Pages**.
+2. Under **Build and deployment**, choose **Deploy from a branch**. Pick the branch that has these files (`main` after you merge) and the folder `/ (root)`, then save.
+3. After about a minute the app is at `https://melkmedini.github.io/tejrab/`.
+
+(Netlify, Cloudflare Pages or Vercel also work. The site is just this folder.)
+
+## 2. Turn on sync between the two phones (Firebase, free, about 5 minutes)
+
+Without this step, each phone keeps its own separate data. To share one plan and one list:
+
+1. Go to <https://console.firebase.google.com>, click **Add project**, and give it a name (Google Analytics is not needed).
+2. **Build → Authentication → Get started → Sign-in method → Anonymous → Enable.**
+3. **Build → Firestore Database → Create database.** Pick a location near you and start in **production mode**.
+4. In Firestore, open the **Rules** tab, paste the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
+5. **Project settings (⚙️) → Your apps → Web (`</>`)**: register an app (no hosting needed) and copy the `firebaseConfig = { ... }` block.
+6. Paste it into [`config.js`](config.js) as `window.FIREBASE_CONFIG = { ... }`, then commit and push.
+   (Or skip editing files: open the app → **Settings → Firebase config (advanced)** and paste it there on each phone.)
+
+Then link the two phones:
+
+- **Phone 1:** Settings → **Create household**. A code like `K7QP-3MZD-W9TX-HF2A` appears.
+- **Phone 2:** Settings → **Join with a code** → type that code.
+
+The badge at the top right shows **✅ Synced**. Changes appear on the other phone within a second or two. Changes made offline sync when the phone is back online.
+
+> The household code is the key to your data. Anyone who has the app link **and** the code can see and edit your list, so share it only with your partner. The Firebase config in `config.js` is not a secret.
+
+## 3. Install it on each phone
+
+- **iPhone:** open the link in **Safari** → Share button → **Add to Home Screen**.
+- **Android:** open the link in **Chrome** → menu ⋮ → **Install app** (or *Add to Home screen*).
+
+Then open the app **from the home-screen icon** and do the household step (Create/Join) there. On iPhone, the home-screen app keeps its data separately from Safari.
+
+Finally, in Settings set your names and choose **"On this phone, I am"** on each phone.
+
+---
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `index.html`, `app.css`, `app.js` | The app |
+| `config.js` | Your Firebase config (optional) |
+| `firestore.rules` | Security rules to paste into Firebase |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Installability and offline support |
+
+To try it on a computer, serve the folder with any static server (for example `python3 -m http.server`) and open it in a browser.
