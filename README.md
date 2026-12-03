@@ -5,9 +5,14 @@ A small app you install on both phones (Android and iPhone) to plan the week's m
 - **Meal plan.** Plan breakfast, lunch and dinner for each day of the week. Set who cooks (you, your partner or both) and at what time, and tick meals off once they're cooked. You can also copy last week's plan.
 - **Groceries.** One shared shopping list, sorted by aisle. Tick items as you put them in the cart, and you see each other's changes live.
 - **Shopping trips.** Plan when you go shopping, where, and who goes.
+- **Baby & Drugstore.** A second list for baby clothes (with sizes, e.g. 62/68), baby care, drugstore items and the Apotheke. Tag items with the shop (dm, Rossmann, Müller, Apotheke) and tap the shop's name when you're in it to see only what to buy there. *Quick add* has common baby items ready to tap.
+- **Receipts.** Take a photo of a receipt (or upload a picture, screenshot or small PDF). Photos are shrunk automatically and shared with your partner.
+- **Expenses.** Track spending at dm, Rossmann, Müller, the Apotheke and other shops. You get monthly totals for drugstores, Apotheke and other shops, totals per shop, who paid, how much was for the baby, and year-to-date totals. *Export CSV* gives you the year's expenses for your tax return (Steuererklärung).
 - **Recipes.** Save family recipes with their ingredients. When you plan a recipe, its ingredients go onto the grocery list in one tap. Or tap **Add week's ingredients** to add a whole week's ingredients at once.
 - **Calendar reminders.** The 📆 button adds a cooking slot or shopping trip to the phone's calendar, with a reminder 30 minutes before.
 - Works offline, has a dark mode, and has no ads or accounts. Backup export/import is in Settings.
+
+Receipt photos are stored in the Firestore database itself, so you don't need Firebase Storage or a paid plan.
 
 It's a Progressive Web App: plain HTML, CSS and JS with no build step. Each phone installs it from its browser, so no App Store is needed.
 
@@ -30,7 +35,7 @@ Without this step, each phone keeps its own separate data. To share one plan and
 1. Go to <https://console.firebase.google.com>, click **Add project**, and give it a name (Google Analytics is not needed).
 2. **Build → Authentication → Get started → Sign-in method → Anonymous → Enable.**
 3. **Build → Firestore Database → Create database.** Pick a location near you and start in **production mode**.
-4. In Firestore, open the **Rules** tab, paste the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
+4. In Firestore, open the **Rules** tab, paste the contents of [`firestore.rules`](firestore.rules), and click **Publish**. (If you set this up before, paste the rules again: receipts need the updated version.)
 5. **Project settings (⚙️) → Your apps → Web (`</>`)**: register an app (no hosting needed) and copy the `firebaseConfig = { ... }` block.
 6. Paste it into [`config.js`](config.js) as `window.FIREBASE_CONFIG = { ... }`, then commit and push.
    (Or skip editing files: open the app → **Settings → Firebase config (advanced)** and paste it there on each phone.)

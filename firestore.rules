@@ -3,8 +3,10 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Each household's data lives under its own long, random household code.
     // Only signed-in app users (anonymous auth) who know the code can read or write it.
-    match /households/{code}/items/{itemId} {
-      allow read, write: if request.auth != null && code.size() >= 16;
+    // "items" = meals, lists, expenses…  "images" = receipt photos/PDFs.
+    match /households/{code}/{collection}/{docId} {
+      allow read, write: if request.auth != null && code.size() >= 16
+                         && collection in ['items', 'images'];
     }
   }
 }

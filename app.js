@@ -41,6 +41,46 @@ function guessCategory(name) {
   return 'Other';
 }
 
+/* Baby & drugstore list */
+const DRUG_SECTIONS = [
+  { id: 'clothes', name: 'Baby clothes', ico: '👶' },
+  { id: 'care', name: 'Baby care', ico: '🍼' },
+  { id: 'drugstore', name: 'Drugstore', ico: '🧴' },
+  { id: 'pharmacy', name: 'Apotheke', ico: '💊' },
+];
+const DRUG_STORES = ['dm', 'Rossmann', 'Müller', 'Apotheke'];
+const QUICK_ADD = {
+  clothes: ['Bodysuits', 'Sleepsuit', 'Trousers', 'Socks', 'Hat', 'Bibs'],
+  care: ['Diapers', 'Wipes', 'Nappy cream', 'Baby formula', 'Baby food jars', 'Baby shampoo'],
+  drugstore: ['Toilet paper', 'Shampoo', 'Toothpaste', 'Shower gel', 'Detergent', 'Cotton pads'],
+  pharmacy: ['Vitamin D drops', 'Fever medicine', 'Saline nose drops', 'Plasters'],
+};
+const DRUG_WORDS = {
+  clothes: 'body bodys bodysuit bodysuits onesie onesies romper rompers strampler sleepsuit pyjama pyjamas pajamas socks sock hat mütze jacket trousers pants leggings shirt tshirt t-shirt cardigan bib bibs mittens shoes overall jumpsuit dress clothes outfit',
+  care: 'diaper diapers nappy nappies windel windeln wipes feuchttücher formula pre milchpulver brei pacifier schnuller bottle bottles teether baby food jars nappy-cream wundschutzcreme',
+  pharmacy: 'medicine ibuprofen paracetamol nurofen fever fieber vitamin vitamins drops tropfen nasal spray saline thermometer plaster plasters pflaster prescription rezept antibiotic syrup',
+};
+function guessDrugSection(name) {
+  const words = norm(name).split(/[^a-zà-ɏ-]+/);
+  if (/baby/.test(norm(name)) && !words.some((w) => DRUG_WORDS.clothes.split(' ').includes(w))) return 'care';
+  for (const sec of ['clothes', 'care', 'pharmacy']) {
+    const set = DRUG_WORDS[sec].split(' ');
+    if (words.some((w) => set.includes(w) || set.includes(w.replace(/s$/, '')))) return sec;
+  }
+  return 'drugstore';
+}
+
+/* Expenses */
+const EXPENSE_STORES = ['dm', 'Rossmann', 'Müller', 'Apotheke', 'Other drugstore', 'Supermarket', 'Other'];
+const storeGroup = (s) => (['dm', 'Rossmann', 'Müller', 'Other drugstore'].includes(s) ? 'Drugstores' : s === 'Apotheke' ? 'Apotheke' : 'Other');
+const money = (n) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' }).format(n || 0);
+function parseAmount(s) {
+  let t = String(s || '').replace(/[^\d.,-]/g, '');
+  if (t.includes(',') && t.includes('.')) t = t.replace(/\./g, '');
+  const n = parseFloat(t.replace(',', '.'));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
 /* ---------------- settings ---------------- */
 const LS_SETTINGS = 'ok.settings';
 const LS_ITEMS = 'ok.items';
@@ -52,14 +92,50 @@ const saveSettings = () => localStorage.setItem(LS_SETTINGS, JSON.stringify(sett
 const personName = (who) => (who === 'A' ? settings.nameA : who === 'B' ? settings.nameB : who === 'both' ? 'Together' : '');
 const whoChip = (who) => (who ? `<span class="chip ${who}">${who === 'both' ? '👫' : '👩‍🍳'} ${esc(personName(who))}</span>` : '');
 
+/* ---------------- local database (IndexedDB) ---------------- */
+const idb = (() => {
+  let dbp;
+  const open = () => (dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open('our-kitchen', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('kv', mode);
+      const req = fn(t.objectStore('kv'));
+      t.oncomplete = () => res(req.result);
+      t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    get: (k) => tx('readonly', (s) => s.get(k)),
+    set: (k, v) => tx('readwrite', (s) => s.put(v, k)),
+    del: (k) => tx('readwrite', (s) => s.delete(k)),
+  };
+})();
+
 /* ---------------- store ---------------- */
+let saveTimer;
 const store = {
   items: new Map(),
   remote: null,
-  load() {
-    try { for (const it of JSON.parse(localStorage.getItem(LS_ITEMS) || '[]')) this.items.set(it.id, it); } catch { /* ignore */ }
+  async load() {
+    let arr = null;
+    try { arr = await idb.get('items'); } catch { /* IndexedDB unavailable */ }
+    if (!arr) { try { arr = JSON.parse(localStorage.getItem(LS_ITEMS) || '[]'); } catch { arr = []; } }
+    for (const it of arr) this.items.set(it.id, it);
   },
-  save() { localStorage.setItem(LS_ITEMS, JSON.stringify([...this.items.values()])); },
+  save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const arr = [...this.items.values()];
+      idb.set('items', arr).then(() => localStorage.removeItem(LS_ITEMS))
+        .catch(() => localStorage.setItem(LS_ITEMS, JSON.stringify(arr)));
+    }, 200);
+  },
   put(it) {
     if (!it.id) { it.id = uid(); it.createdBy = settings.me; }
     it.updatedAt = Date.now();
@@ -74,6 +150,38 @@ const store = {
   list(kind) { return [...this.items.values()].filter((i) => i.kind === kind); },
   replaceAll(arr) { this.items = new Map(arr.map((i) => [i.id, i])); this.save(); render(); },
 };
+
+/* Receipt photos/PDFs: kept apart from the item list so the list stays small and fast.
+   Saved on the phone (IndexedDB) and, when syncing, in Firestore's "images" collection. */
+const images = {
+  mem: new Map(),
+  remote: null,
+  async put(id, data) {
+    this.mem.set(id, data);
+    await idb.set('img:' + id, data).catch(() => {});
+    this.remote?.put(id, data);
+  },
+  async get(id) {
+    if (this.mem.has(id)) return this.mem.get(id);
+    let d = await idb.get('img:' + id).catch(() => null);
+    if (!d && this.remote) {
+      d = await this.remote.get(id);
+      if (d) idb.set('img:' + id, d).catch(() => {});
+    }
+    if (d) this.mem.set(id, d);
+    return d || null;
+  },
+  del(id) { this.mem.delete(id); idb.del('img:' + id).catch(() => {}); this.remote?.del(id); },
+};
+function hydrateImages(root = document) {
+  root.querySelectorAll('img[data-img]:not([src])').forEach((img) => {
+    images.get(img.dataset.img).then((d) => {
+      if (!d) { img.alt = 'Not available'; return; }
+      if (d.startsWith('data:application/pdf')) { img.replaceWith(Object.assign(document.createElement('div'), { className: img.className + ' pdf', textContent: '📄 PDF' })); return; }
+      img.src = d;
+    });
+  });
+}
 
 /* ---------------- sync (Firebase) ---------------- */
 let syncState = 'local';
@@ -110,8 +218,19 @@ async function startSync() {
       put: (it) => fs.setDoc(fs.doc(col, it.id), clean(it)).catch(fail),
       del: (id) => fs.deleteDoc(fs.doc(col, id)).catch(fail),
     };
+    const imgCol = fs.collection(db, 'households', settings.household, 'images');
+    images.remote = {
+      put: (id, data) => fs.setDoc(fs.doc(imgCol, id), { data }).catch(fail),
+      get: async (id) => {
+        try { const s = await fs.getDoc(fs.doc(imgCol, id)); return s.exists() ? s.data().data : null; } catch { return null; }
+      },
+      del: (id) => fs.deleteDoc(fs.doc(imgCol, id)).catch(fail),
+    };
     if (settings.pendingUpload) {
-      for (const it of store.items.values()) store.remote.put(it);
+      for (const it of store.items.values()) {
+        store.remote.put(it);
+        if (it.imageId) images.get(it.imageId).then((d) => d && images.remote.put(it.imageId, d));
+      }
       settings.pendingUpload = false; saveSettings();
     }
     fs.onSnapshot(col, { includeMetadataChanges: true }, (snap) => {
@@ -129,21 +248,27 @@ function newHouseholdCode() {
 }
 
 /* ---------------- app state ---------------- */
-const state = { tab: 'plan', weekStart: startOfWeek(today(), settings.weekStart), recipeQuery: '' };
+const state = {
+  tab: 'plan', weekStart: startOfWeek(today(), settings.weekStart), recipeQuery: '',
+  drugStore: 'all', month: new Date(today().getFullYear(), today().getMonth(), 1), moneyView: 'expenses',
+};
 
 /* ---------------- views ---------------- */
 function render() {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
   const toBuy = store.list('grocery').filter((g) => !g.checked).length;
   $('#shopBadge').textContent = toBuy ? String(toBuy) : '';
-  const views = { plan: viewPlan, shop: viewShop, recipes: viewRecipes, settings: viewSettings };
-  const titles = { plan: 'Meal plan', shop: 'Groceries', recipes: 'Recipes', settings: 'Settings' };
+  const drugs = store.list('drug').filter((g) => !g.checked).length;
+  $('#drugBadge').textContent = drugs ? String(drugs) : '';
+  const views = { plan: viewPlan, shop: viewShop, drug: viewDrug, money: viewMoney, recipes: viewRecipes, settings: viewSettings };
+  const titles = { plan: 'Meal plan', shop: 'Groceries', drug: 'Baby & Drugstore', money: 'Expenses & Receipts', recipes: 'Recipes', settings: 'Settings' };
   $('#title').textContent = titles[state.tab];
   // keep the grocery input focused & its value across re-renders
   const active = document.activeElement;
   const keep = active && active.id ? { id: active.id, value: active.value } : null;
   $('#view').innerHTML = views[state.tab]();
   if (keep && keep.id && $('#' + keep.id)) { const el = $('#' + keep.id); el.value = keep.value; el.focus(); }
+  hydrateImages($('#view'));
 }
 
 function viewPlan() {
@@ -242,6 +367,118 @@ function groceryRow(g) {
     <span class="qty">${esc(g.qty || '')}</span>
     <button class="more" data-act="editGrocery" data-id="${g.id}" aria-label="Edit">⋯</button>
   </div>`;
+}
+
+/* ---- Baby & Drugstore ---- */
+function viewDrug() {
+  const f = state.drugStore;
+  const all = store.list('drug');
+  const shown = all.filter((g) => f === 'all' || g.store === f || !g.store || g.store === 'any');
+  const count = (s) => all.filter((g) => !g.checked && (g.store === s || !g.store || g.store === 'any')).length;
+  let html = `<div class="filters" role="tablist">
+    <button class="chipbtn ${f === 'all' ? 'on' : ''}" data-act="drugStore" data-s="all">All</button>
+    ${DRUG_STORES.map((s) => `<button class="chipbtn ${f === s ? 'on' : ''}" data-act="drugStore" data-s="${esc(s)}">${esc(s)} <small>${count(s) || ''}</small></button>`).join('')}
+  </div>
+  <p class="small muted" style="margin:0 4px 10px">${f === 'all' ? 'Tap a shop when you are in it to see only what to buy there.' : `Showing what to buy at <b>${esc(f)}</b> (and items for any shop).`}</p>
+  <form class="card" data-form="addDrug" autocomplete="off" style="padding:10px">
+    <div class="addbar">
+      <input id="dName" name="name" placeholder="Add item, e.g. Diapers size 2" required enterkeyhint="done">
+      <input id="dQty" name="qty" placeholder="Qty">
+      <button class="btn primary">Add</button>
+    </div>
+    <div class="grid2" style="margin-top:6px">
+      <select name="section" class="search" aria-label="Section"><option value="">Section: auto</option>${DRUG_SECTIONS.map((s) => `<option value="${s.id}">${s.ico} ${s.name}</option>`).join('')}</select>
+      <select name="store" class="search" aria-label="Shop"><option value="any">Any shop</option>${DRUG_STORES.map((s) => `<option ${f === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+    </div>
+  </form>`;
+
+  const open = shown.filter((g) => !g.checked);
+  const done = shown.filter((g) => g.checked);
+  for (const sec of DRUG_SECTIONS) {
+    const items = open.filter((g) => (g.section || 'drugstore') === sec.id).sort((a, b) => a.name.localeCompare(b.name));
+    html += `<div class="row spread"><div class="cat">${sec.ico} ${sec.name}</div>
+      <button class="btn ghost small" data-act="quickAdd" data-sec="${sec.id}">+ Quick add</button></div>`;
+    html += items.length
+      ? `<div class="card" style="padding:4px 8px">${items.map(drugRow).join('')}</div>`
+      : `<p class="small muted" style="margin:0 8px 8px">Nothing needed.</p>`;
+  }
+  if (done.length) {
+    html += `<div class="row spread"><div class="cat">In the basket (${done.length})</div><button class="btn ghost small" data-act="clearDrug">Clear</button></div>
+      <div class="card" style="padding:4px 8px">${done.map(drugRow).join('')}</div>`;
+  }
+  return html;
+}
+function drugRow(g) {
+  const meta = [g.size && `Size ${g.size}`, g.note].filter(Boolean).join(' · ');
+  return `<div class="gitem">
+    <button class="check ${g.checked ? 'on' : ''}" data-act="toggleDrug" data-id="${g.id}" aria-label="Toggle">${g.checked ? '✓' : ''}</button>
+    <button class="gname ${g.checked ? 'done' : ''}" data-act="toggleDrug" data-id="${g.id}">${esc(g.name)}${meta ? `<span class="from">${esc(meta)}</span>` : ''}</button>
+    <span class="qty">${esc(g.qty || '')} ${g.store && g.store !== 'any' ? `<span class="chip store">${esc(g.store)}</span>` : ''}</span>
+    <button class="more" data-act="editDrug" data-id="${g.id}" aria-label="Edit">⋯</button>
+  </div>`;
+}
+
+/* ---- Expenses & Receipts ---- */
+function viewMoney() {
+  const m = state.month;
+  const key = `${m.getFullYear()}-${pad(m.getMonth() + 1)}`;
+  const all = store.list('expense');
+  const month = all.filter((e) => (e.date || '').startsWith(key)).sort((a, b) => (b.date + b.updatedAt).localeCompare(a.date + a.updatedAt));
+  const year = all.filter((e) => (e.date || '').startsWith(String(m.getFullYear())));
+  const sum = (arr) => arr.reduce((s, e) => s + (+e.amount || 0), 0);
+  const total = sum(month);
+  const isNow = key === iso(today()).slice(0, 7);
+
+  let html = `
+    <div class="weeknav">
+      <button class="iconbtn" data-act="month" data-d="-1" aria-label="Previous month">‹</button>
+      <div class="label">${esc(fmt(m, { month: 'long', year: 'numeric' }))}<small>${isNow ? 'This month' : '<a href="#" data-act="thisMonth">Back to this month</a>'}</small></div>
+      <button class="iconbtn" data-act="month" data-d="1" aria-label="Next month">›</button>
+    </div>
+    <div class="actions">
+      <label class="btn primary" style="text-align:center">📷 Add receipt<input type="file" accept="image/*,application/pdf" data-change="receipt" hidden></label>
+      <button class="btn" data-act="editExpense">+ Expense</button>
+    </div>
+    <div class="seg" style="margin-bottom:12px">
+      <label><input type="radio" name="mv" data-act="moneyView" data-v="expenses" ${state.moneyView === 'expenses' ? 'checked' : ''}><span>💶 Expenses</span></label>
+      <label><input type="radio" name="mv" data-act="moneyView" data-v="receipts" ${state.moneyView === 'receipts' ? 'checked' : ''}><span>🧾 Receipts</span></label>
+    </div>`;
+
+  if (state.moneyView === 'receipts') {
+    const withImg = month.filter((e) => e.imageId);
+    if (!withImg.length) return html + `<div class="empty"><div class="big">🧾</div>No receipts this month.<br>Tap <b>📷 Add receipt</b> to take a photo or upload one.</div>`;
+    return html + `<div class="rgrid">${withImg.map((e) => `
+      <button class="rtile" data-act="editExpense" data-id="${e.id}">
+        <img class="thumb" data-img="${esc(e.imageId)}" alt="Receipt ${esc(e.store)}">
+        <span><b>${esc(e.store || 'Receipt')}</b> ${e.amount ? esc(money(e.amount)) : ''}<br><small class="muted">${esc(fmt(parseDate(e.date), { day: 'numeric', month: 'short' }))}</small></span>
+      </button>`).join('')}</div>`;
+  }
+
+  // Summary
+  const groups = ['Drugstores', 'Apotheke', 'Other'].map((g) => [g, sum(month.filter((e) => storeGroup(e.store) === g))]);
+  const byStore = EXPENSE_STORES.map((s) => [s, sum(month.filter((e) => e.store === s))]).filter(([, v]) => v > 0);
+  const max = Math.max(1, ...byStore.map(([, v]) => v));
+  const baby = sum(month.filter((e) => e.forWhom === 'baby'));
+  html += `<div class="card">
+    <div class="row spread"><span class="muted small">Total this month</span><b style="font-size:1.4rem">${esc(money(total))}</b></div>
+    <div class="kpis">${groups.map(([g, v]) => `<div><small>${g === 'Drugstores' ? '🧴' : g === 'Apotheke' ? '💊' : '🛍️'} ${g}</small><b>${esc(money(v))}</b></div>`).join('')}</div>
+    ${byStore.length ? `<div class="bars">${byStore.map(([s, v]) => `<div class="bar"><span>${esc(s)}</span><i style="width:${Math.round((v / max) * 100)}%"></i><b>${esc(money(v))}</b></div>`).join('')}</div>` : ''}
+    <p class="small muted" style="margin:10px 0 0">
+      Paid by ${esc(settings.nameA)}: <b>${esc(money(sum(month.filter((e) => e.who === 'A'))))}</b> ·
+      ${esc(settings.nameB)}: <b>${esc(money(sum(month.filter((e) => e.who === 'B'))))}</b>
+      ${baby ? ` · 👶 For baby: <b>${esc(money(baby))}</b>` : ''}</p>
+    <p class="small muted" style="margin:6px 0 0">${m.getFullYear()} so far: 🧴 Drugstores <b>${esc(money(sum(year.filter((e) => storeGroup(e.store) === 'Drugstores'))))}</b> · 💊 Apotheke <b>${esc(money(sum(year.filter((e) => storeGroup(e.store) === 'Apotheke'))))}</b></p>
+  </div>`;
+
+  if (!month.length) return html + `<div class="empty"><div class="big">💶</div>No expenses this month yet.</div>`;
+  html += `<div class="card" style="padding:4px 8px">${month.map((e) => `
+    <button class="erow" data-act="editExpense" data-id="${e.id}">
+      <span class="edate">${esc(fmt(parseDate(e.date), { day: 'numeric', month: 'short' }))}</span>
+      <span><b>${esc(e.store || 'Other')}</b>${e.imageId ? ' 🧾' : ''}<small class="muted">${esc([e.forWhom === 'baby' ? '👶 Baby' : '', e.note, e.who ? 'paid by ' + personName(e.who) : ''].filter(Boolean).join(' · '))}</small></span>
+      <b>${esc(money(e.amount))}</b>
+    </button>`).join('')}</div>
+    <button class="btn block ghost small" data-act="exportCsv">⬇️ Export ${m.getFullYear()} as CSV (for taxes / Steuererklärung)</button>`;
+  return html;
 }
 
 function viewRecipes() {
@@ -397,7 +634,8 @@ function editTrip({ id, date }) {
       <label class="field"><span>Day</span><input type="date" name="date" value="${esc(t.date)}" required></label>
       <label class="field"><span>Time</span><input type="time" name="time" value="${esc(t.time || '')}"></label>
     </div>
-    <label class="field"><span>Where</span><input name="store" value="${esc(t.store || '')}" placeholder="e.g. Supermarket, market, butcher"></label>
+    <label class="field"><span>Where</span><input name="store" list="shopList" value="${esc(t.store || '')}" placeholder="e.g. Supermarket, dm, Apotheke"></label>
+    <datalist id="shopList">${['Supermarket', 'Market', 'Butcher', ...DRUG_STORES].map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
     ${whoField('who', t.who)}
     <label class="field"><span>Notes</span><input name="notes" value="${esc(t.notes || '')}"></label>
     ${id ? `<label class="checkline"><input type="checkbox" name="done" ${t.done ? 'checked' : ''}> Done ✓</label>` : ''}
@@ -459,6 +697,141 @@ function editRecipe(id) {
       setTimeout(() => planRecipe(saved), 50);
     }
   });
+}
+
+const drugSectionSelect = (v) => `<select name="section">${DRUG_SECTIONS.map((s) => `<option value="${s.id}" ${s.id === v ? 'selected' : ''}>${s.ico} ${s.name}</option>`).join('')}</select>`;
+const drugStoreSelect = (v) => `<select name="store"><option value="any">Any shop</option>${DRUG_STORES.map((s) => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+
+function editDrug(id) {
+  const g = store.get(id);
+  openSheet(`
+    <h2>Item</h2>
+    <label class="field"><span>Item</span><input name="name" value="${esc(g.name)}" required></label>
+    <div class="grid2">
+      <label class="field"><span>Quantity</span><input name="qty" value="${esc(g.qty || '')}"></label>
+      <label class="field"><span>Size (clothes / diapers)</span><input name="size" value="${esc(g.size || '')}" placeholder="e.g. 62/68"></label>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Section</span>${drugSectionSelect(g.section)}</label>
+      <label class="field"><span>Where to buy</span>${drugStoreSelect(g.store)}</label>
+    </div>
+    <label class="field"><span>Note</span><input name="note" value="${esc(g.note || '')}" placeholder="e.g. brand, colour, on offer"></label>
+    <div class="sheet-actions">
+      <button class="btn primary" value="save">Save</button>
+      <button class="btn danger" value="delete" formnovalidate>Delete</button>
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+    </div>`,
+  (action, d) => {
+    if (action === 'delete') return store.del(id);
+    store.put({ ...g, name: d.name.trim(), qty: d.qty.trim(), size: d.size.trim(), section: d.section, store: d.store, note: d.note.trim() });
+  });
+}
+
+function quickAdd(sec) {
+  const s = DRUG_SECTIONS.find((x) => x.id === sec);
+  const open = store.list('drug').filter((g) => !g.checked).map((g) => norm(g.name));
+  openSheet(`
+    <h2>${s.ico} Quick add: ${esc(s.name)}</h2>
+    <div class="quick">${QUICK_ADD[sec].map((n) => `<label><input type="checkbox" name="q" value="${esc(n)}" ${open.includes(norm(n)) ? 'disabled' : ''}><span>${esc(n)}${open.includes(norm(n)) ? ' ✓' : ''}</span></label>`).join('')}</div>
+    <div class="grid2">
+      <label class="field"><span>Size (optional)</span><input name="size" placeholder="${sec === 'clothes' ? 'e.g. 62/68' : sec === 'care' ? 'e.g. size 3' : ''}"></label>
+      <label class="field"><span>Where to buy</span>${drugStoreSelect(state.drugStore)}</label>
+    </div>
+    <div class="sheet-actions"><button class="btn primary" value="save">Add selected</button><button class="btn ghost" value="cancel" formnovalidate>Cancel</button></div>`,
+  (action, d, form) => {
+    const names = new FormData(form).getAll('q');
+    for (const name of names) store.put({ kind: 'drug', name, qty: '', size: d.size.trim(), section: sec, store: d.store, checked: false });
+    if (names.length) toast(`Added ${names.length} item${names.length === 1 ? '' : 's'}`);
+  });
+}
+
+async function readReceiptFile(file) {
+  if (file.type === 'application/pdf') {
+    if (file.size > 900 * 1024) throw new Error('This PDF is too large (max ~900 KB). Take a screenshot or photo of it instead.');
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read this picture.')); i.src = url; });
+    let max = 1600, q = 0.75, out = '';
+    for (let k = 0; k < 8; k++) {
+      const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      out = c.toDataURL('image/jpeg', q);
+      if (out.length < 900000) return out; // must fit in one Firestore document (1 MiB)
+      if (q > 0.5) q -= 0.1; else max = Math.round(max * 0.8);
+    }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function editExpense(id, newImage) {
+  const e = id ? store.get(id) : { kind: 'expense', date: iso(today()), who: settings.me, store: state.lastStore || 'dm' };
+  const imgHtml = newImage
+    ? (newImage.startsWith('data:application/pdf') ? '<div class="preview pdf">📄 PDF receipt</div>' : `<img class="preview" src="${newImage}" alt="Receipt">`)
+    : e.imageId ? `<img class="preview" data-img="${esc(e.imageId)}" alt="Receipt">` : '';
+  openSheet(`
+    <h2>${newImage ? 'New receipt' : id ? (e.imageId ? 'Receipt' : 'Expense') : 'New expense'}</h2>
+    ${imgHtml ? `<div class="previewwrap">${imgHtml}${e.imageId ? '<button type="button" class="btn small" data-act="openImage" data-img="' + esc(e.imageId) + '">Open full size</button>' : ''}</div>` : ''}
+    <div class="grid2">
+      <label class="field"><span>Shop</span><select name="store">${EXPENSE_STORES.map((s) => `<option ${s === e.store ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
+      <label class="field"><span>Amount (€)</span><input name="amount" inputmode="decimal" value="${e.amount ? Number(e.amount).toFixed(2).replace('.', ',') : ''}" placeholder="0,00" ${newImage ? '' : 'required'}></label>
+    </div>
+    <div class="grid2">
+      <label class="field"><span>Date</span><input type="date" name="date" value="${esc(e.date)}" required></label>
+      <label class="field"><span>For</span><select name="forWhom">
+        <option value="">Family</option><option value="baby" ${e.forWhom === 'baby' ? 'selected' : ''}>👶 Baby</option>
+        <option value="A" ${e.forWhom === 'A' ? 'selected' : ''}>${esc(settings.nameA)}</option><option value="B" ${e.forWhom === 'B' ? 'selected' : ''}>${esc(settings.nameB)}</option>
+      </select></label>
+    </div>
+    <div class="field"><span>Paid by</span><div class="seg">
+      <label><input type="radio" name="who" value="A" ${e.who === 'A' ? 'checked' : ''}><span>${esc(settings.nameA)}</span></label>
+      <label><input type="radio" name="who" value="B" ${e.who === 'B' ? 'checked' : ''}><span>${esc(settings.nameB)}</span></label>
+    </div></div>
+    <label class="field"><span>Note</span><input name="note" value="${esc(e.note || '')}" placeholder="e.g. prescription, diapers, Zuzahlung"></label>
+    <div class="sheet-actions">
+      <button class="btn primary" value="save">Save</button>
+      ${id ? '<button class="btn danger" value="delete" formnovalidate>Delete</button>' : ''}
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+    </div>`,
+  (action, d) => {
+    if (action === 'delete') {
+      if (!confirm(e.imageId ? 'Delete this expense and its receipt?' : 'Delete this expense?')) return false;
+      if (e.imageId) images.del(e.imageId);
+      return store.del(id);
+    }
+    const item = { ...e, store: d.store, amount: parseAmount(d.amount), date: d.date, forWhom: d.forWhom, who: d.who || settings.me, note: d.note.trim() };
+    if (newImage) { item.imageId = uid(); images.put(item.imageId, newImage); }
+    state.lastStore = d.store;
+    store.put(item);
+    toast(newImage ? 'Receipt saved 🧾' : 'Saved');
+  });
+  hydrateImages(sheet);
+}
+
+async function openImage(imgId) {
+  const d = await images.get(imgId);
+  if (!d) return toast('Receipt not available yet — check your connection.');
+  const blob = await (await fetch(d)).blob();
+  const url = URL.createObjectURL(blob);
+  const w = window.open(url, '_blank');
+  if (!w) location.href = url;
+}
+
+function exportCsv() {
+  const y = String(state.month.getFullYear());
+  const rows = store.list('expense').filter((e) => (e.date || '').startsWith(y)).sort((a, b) => a.date.localeCompare(b.date));
+  const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const csv = ['Date;Shop;Group;Amount;For;Paid by;Note;Receipt',
+    ...rows.map((e) => [e.date, e.store, storeGroup(e.store), String(e.amount || 0).replace('.', ','),
+      e.forWhom === 'baby' ? 'Baby' : personName(e.forWhom) || 'Family', personName(e.who), e.note, e.imageId ? 'yes' : ''].map(q).join(';'))].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
+  a.download = `expenses-${y}.csv`; a.click();
 }
 
 function planRecipe(r) {
@@ -601,11 +974,27 @@ document.addEventListener('click', (e) => {
       settings.household = ''; saveSettings(); location.reload();
     },
     clearFirebase: () => { settings.firebase = null; saveSettings(); location.reload(); },
-    exportData: () => {
+    exportData: async () => {
+      const items = [...store.items.values()];
+      const imgs = {};
+      for (const it of items) if (it.imageId) imgs[it.imageId] = await images.get(it.imageId);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify({ items: [...store.items.values()] }, null, 1)], { type: 'application/json' }));
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ items, images: imgs })], { type: 'application/json' }));
       a.download = `our-kitchen-backup-${iso(today())}.json`; a.click();
     },
+    // Baby & drugstore
+    drugStore: () => { state.drugStore = el.dataset.s; render(); },
+    toggleDrug: () => { const g = store.get(id); store.put({ ...g, checked: !g.checked }); },
+    editDrug: () => editDrug(id),
+    clearDrug: () => { for (const g of store.list('drug').filter((x) => x.checked)) store.del(g.id); toast('Cleared'); },
+    quickAdd: () => quickAdd(el.dataset.sec),
+    // Expenses & receipts
+    month: () => { const m = state.month; state.month = new Date(m.getFullYear(), m.getMonth() + +el.dataset.d, 1); render(); },
+    thisMonth: () => { e.preventDefault(); state.month = new Date(today().getFullYear(), today().getMonth(), 1); render(); },
+    moneyView: () => { state.moneyView = el.dataset.v; render(); },
+    editExpense: () => editExpense(id),
+    openImage: () => openImage(el.dataset.img),
+    exportCsv,
   };
   actions[act]?.();
 });
@@ -623,6 +1012,14 @@ document.addEventListener('submit', (e) => {
     form.reset();
     store.put({ kind: 'grocery', name, qty: d.qty.trim(), category: guessCategory(name), checked: false });
     $('#gName')?.focus();
+  } else if (form.dataset.form === 'addDrug') {
+    const name = d.name.trim();
+    if (!name) return;
+    const dup = store.list('drug').find((g) => !g.checked && norm(g.name) === norm(name));
+    if (dup) { toast(`"${dup.name}" is already on the list`); form.reset(); return; }
+    store.put({ kind: 'drug', name, qty: d.qty.trim(), size: '', section: d.section || guessDrugSection(name), store: d.store || 'any', checked: false });
+    $('#dName').value = ''; $('#dQty').value = '';
+    $('#dName')?.focus();
   } else if (form.dataset.form === 'names') {
     Object.assign(settings, { nameA: d.nameA.trim() || 'Me', nameB: d.nameB.trim() || 'Partner', me: d.me || 'A', weekStart: +d.weekStart });
     saveSettings();
@@ -640,20 +1037,27 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('change', async (e) => {
-  if (e.target.dataset.change !== 'importData') return;
-  const file = e.target.files[0];
+  const file = e.target.files?.[0];
   if (!file) return;
+  if (e.target.dataset.change === 'receipt') {
+    e.target.value = '';
+    toast('Reading receipt…');
+    try { editExpense(null, await readReceiptFile(file)); } catch (err) { alert(err.message); }
+    return;
+  }
+  if (e.target.dataset.change !== 'importData') return;
   try {
-    const { items } = JSON.parse(await file.text());
+    const { items, images: imgs = {} } = JSON.parse(await file.text());
     if (!Array.isArray(items)) throw new Error('bad file');
     if (!confirm(`Import ${items.length} items? Items with the same id will be replaced.`)) return;
+    for (const [imgId, data] of Object.entries(imgs)) if (data) await images.put(imgId, data);
     for (const it of items) if (it && it.id && it.kind) store.put(it);
     toast('Imported ✓');
   } catch { alert('That file is not an Our Kitchen backup.'); }
 });
 
 /* ---------------- start ---------------- */
-store.load();
+await store.load();
 render();
 setSync('local');
 startSync();

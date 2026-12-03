@@ -17,7 +17,10 @@
 <body>
   <header class="top">
     <h1 id="title">This week</h1>
-    <button id="sync" class="sync" data-act="tab" data-tab="settings" aria-label="Sync status"></button>
+    <div class="row">
+      <button id="sync" class="sync" data-act="tab" data-tab="settings" aria-label="Sync status"></button>
+      <button class="gear" data-act="tab" data-tab="settings" aria-label="Settings">⚙️</button>
+    </div>
   </header>
 
   <main id="view" aria-live="polite"></main>
@@ -25,8 +28,9 @@
   <nav class="tabs" aria-label="Sections">
     <button data-act="tab" data-tab="plan"><span class="ico">📅</span><span>Plan</span></button>
     <button data-act="tab" data-tab="shop"><span class="ico">🛒</span><span>Groceries</span><span class="badge" id="shopBadge"></span></button>
+    <button data-act="tab" data-tab="drug"><span class="ico">🍼</span><span>Baby &amp; dm</span><span class="badge" id="drugBadge"></span></button>
+    <button data-act="tab" data-tab="money"><span class="ico">🧾</span><span>Expenses</span></button>
     <button data-act="tab" data-tab="recipes"><span class="ico">📖</span><span>Recipes</span></button>
-    <button data-act="tab" data-tab="settings"><span class="ico">⚙️</span><span>Settings</span></button>
   </nav>
 
   <dialog id="sheet"></dialog>
