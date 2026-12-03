@@ -1,0 +1,80 @@
+name: Build Android app
+
+# Builds the APK (the web app bundled in a small Android wrapper) on every push to main
+# and publishes it as a GitHub Release, so it can be downloaded straight to the phone:
+# https://github.com/melkmedini/tejrab/releases/latest/download/OurKitchen.apk
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Bundle the web app into the Android project
+        run: |
+          WWW=android/app/src/main/assets/www
+          mkdir -p "$WWW" android/app/src/main/res/mipmap-xxxhdpi android/app/src/main/res/mipmap-xxhdpi
+          cp index.html app.css app.js config.js manifest.webmanifest "$WWW"/
+          cp -r icons "$WWW"/
+          cp icons/icon-192.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp icons/icon-180.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+
+      # For updates to install over the previous version, every build must use the same key.
+      # Store one once as repository secrets ANDROID_KEYSTORE_BASE64 + KEYSTORE_PASSWORD (see README).
+      # Without them a new key is generated, and a new build must replace the app (uninstall first).
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'android' }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/release.keystore
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: signing with a one-off key."
+            keytool -genkeypair -keystore android/app/release.keystore -storetype PKCS12 \
+              -alias ourkitchen -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" -dname "CN=Our Kitchen"
+          fi
+
+      - name: Build APK
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'android' }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Rename
+        run: cp android/app/build/outputs/apk/release/app-release.apk OurKitchen.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OurKitchen-apk
+          path: OurKitchen.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-build-${{ github.run_number }}
+          name: Our Kitchen (build ${{ github.run_number }})
+          make_latest: true
+          files: OurKitchen.apk
+          body: |
+            Android app. On your phone, download **OurKitchen.apk** below and open it to install
+            (allow "Install unknown apps" for your browser if Android asks).
+            Installing a newer build keeps your data.

@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+local.properties
+# filled in by the build workflow from the web app at the repo root
+app/src/main/assets/www/
+app/src/main/res/mipmap-*/
+*.keystore
+*.jks

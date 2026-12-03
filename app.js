@@ -817,6 +817,7 @@ async function openImage(imgId) {
   const d = await images.get(imgId);
   if (!d) return toast('Receipt not available yet — check your connection.');
   const blob = await (await fetch(d)).blob();
+  if (window.AndroidBridge) return saveBlob(blob, blob.type === 'application/pdf' ? 'receipt.pdf' : 'receipt.jpg');
   const url = URL.createObjectURL(blob);
   const w = window.open(url, '_blank');
   if (!w) location.href = url;
@@ -829,9 +830,7 @@ function exportCsv() {
   const csv = ['Date;Shop;Group;Amount;For;Paid by;Note;Receipt',
     ...rows.map((e) => [e.date, e.store, storeGroup(e.store), String(e.amount || 0).replace('.', ','),
       e.forWhom === 'baby' ? 'Baby' : personName(e.forWhom) || 'Family', personName(e.who), e.note, e.imageId ? 'yes' : ''].map(q).join(';'))].join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
-  a.download = `expenses-${y}.csv`; a.click();
+  saveBlob(new Blob(['\ufeff' + csv], { type: 'text/csv' }), `expenses-${y}.csv`);
 }
 
 function planRecipe(r) {
@@ -916,9 +915,19 @@ function downloadIcs({ title, date, time, mins, notes }) {
     'BEGIN:VALARM', 'TRIGGER:-PT30M', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(title)}`, 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',
   ].filter(Boolean).join('\r\n');
+  saveBlob(new Blob([body], { type: 'text/calendar' }), 'our-kitchen-event.ics');
+}
+
+/* Save or open a file: through Android when running as the APK, as a download in browsers. */
+async function saveBlob(blob, name) {
+  if (window.AndroidBridge) {
+    const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
+    window.AndroidBridge.saveFile(name, blob.type || 'application/octet-stream', b64);
+    return;
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([body], { type: 'text/calendar' }));
-  a.download = 'our-kitchen-event.ics';
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
@@ -978,9 +987,7 @@ document.addEventListener('click', (e) => {
       const items = [...store.items.values()];
       const imgs = {};
       for (const it of items) if (it.imageId) imgs[it.imageId] = await images.get(it.imageId);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify({ items, images: imgs })], { type: 'application/json' }));
-      a.download = `our-kitchen-backup-${iso(today())}.json`; a.click();
+      saveBlob(new Blob([JSON.stringify({ items, images: imgs })], { type: 'application/json' }), `our-kitchen-backup-${iso(today())}.json`);
     },
     // Baby & drugstore
     drugStore: () => { state.drugStore = el.dataset.s; render(); },
@@ -1061,6 +1068,12 @@ await store.load();
 render();
 setSync('local');
 startSync();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+// Android back button (APK): close an open sheet, then return to the plan, then leave the app.
+window.__onBack = () => {
+  if (sheet.open) { sheet.close(); return true; }
+  if (state.tab !== 'plan') { state.tab = 'plan'; render(); return true; }
+  return false;
+};
+if ('serviceWorker' in navigator && location.protocol !== 'file:' && !window.AndroidBridge) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

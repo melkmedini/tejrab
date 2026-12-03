@@ -49,6 +49,24 @@ The badge at the top right shows **✅ Synced**. Changes appear on the other pho
 
 > The household code is the key to your data. Anyone who has the app link **and** the code can see and edit your list, so share it only with your partner. The Firebase config in `config.js` is not a secret.
 
+## Android app (APK)
+
+Every push to `main` builds an Android app on GitHub (see `.github/workflows/android.yml` and `android/`) and publishes it as a release.
+
+- Direct download: <https://github.com/melkmedini/tejrab/releases/latest/download/OurKitchen.apk>
+- Open that link on the Android phone, then open the downloaded file. If Android asks, allow **Install unknown apps** for your browser.
+- The APK includes the app itself, so it works without hosting. iPhones can't install APKs: for the iPhone, use the web link below.
+
+**Keeping updates installable (optional, one time).** Android only installs a new version over the old one if both were signed with the same key. Make a key once on your computer and store it as a private repository secret:
+
+```sh
+keytool -genkeypair -keystore ourkitchen.keystore -storetype PKCS12 -alias ourkitchen \
+  -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Our Kitchen"
+base64 -w0 ourkitchen.keystore   # on macOS: base64 -i ourkitchen.keystore
+```
+
+In GitHub, go to **Settings → Secrets and variables → Actions** and add `ANDROID_KEYSTORE_BASE64` (the base64 text) and `KEYSTORE_PASSWORD` (the password you chose). Keep the keystore file private and never commit it. Until you do this, each build gets a new key, so to update you uninstall the old app first. Before that, export a backup in Settings unless sync is on.
+
 ## 3. Install it on each phone
 
 - **iPhone:** open the link in **Safari** → Share button → **Add to Home Screen**.

@@ -2,7 +2,7 @@
   "name": "Our Kitchen — Meals & Groceries",
   "short_name": "Our Kitchen",
   "description": "Plan meals, who cooks, and grocery shopping together.",
-  "start_url": "./",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
