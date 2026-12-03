@@ -73,7 +73,8 @@ function guessDrugSection(name) {
 /* Expenses */
 const EXPENSE_STORES = ['dm', 'Rossmann', 'Müller', 'Apotheke', 'Other drugstore', 'Supermarket', 'Other'];
 const storeGroup = (s) => (['dm', 'Rossmann', 'Müller', 'Other drugstore'].includes(s) ? 'Drugstores' : s === 'Apotheke' ? 'Apotheke' : 'Other');
-const money = (n) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'EUR' }).format(n || 0);
+// German formatting (0,89 €), matching how amounts are typed in.
+const money = (n) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(n || 0);
 function parseAmount(s) {
   let t = String(s || '').replace(/[^\d.,-]/g, '');
   if (t.includes(',') && t.includes('.')) t = t.replace(/\./g, '');
@@ -81,11 +82,68 @@ function parseAmount(s) {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
 }
 
+/* Shops: weekly-offer pages, and the shops prices are remembered for.
+   Defaults are for Dresden; every link is editable in Settings. */
+const DEFAULT_SHOPS = [
+  { name: 'Lidl', url: 'https://www.lidl.de/prospekte', list: 'grocery' },
+  { name: 'Netto', url: 'https://www.netto-online.de/filialangebote', list: 'grocery' },
+  { name: 'REWE', url: 'https://www.rewe.de/angebote/', list: 'grocery' },
+  { name: 'Konsum', url: 'https://www.kaufda.de/Filialen/Dresden/Konsum/v-r249', list: 'grocery' },
+  { name: 'Aldi', url: 'https://www.aldi-nord.de/angebote.html', list: 'grocery' },
+  { name: 'dm', url: 'https://www.dm.de/services/angebote', list: 'drug' },
+  { name: 'Rossmann', url: 'https://www.rossmann.de/de/angebote', list: 'drug' },
+  { name: 'Müller', url: 'https://www.mueller.de/angebote/', list: 'drug' },
+  { name: 'Apotheke', url: '', list: 'drug' },
+  { name: 'All Dresden offers', url: 'https://www.meinprospekt.de/dresden', list: 'both' },
+];
+const shops = (list) => (settings.shops || DEFAULT_SHOPS).filter((s) => s.list === list || s.list === 'both');
+const priceShops = () => [...new Set([...(settings.shops || DEFAULT_SHOPS).filter((s) => s.name !== 'All Dresden offers').map((s) => s.name), 'Other'])];
+
+/* Price memory: what we paid for an item, in which shop. */
+const priceKey = (name) => norm(name).replace(/[^a-zà-ÿ0-9 ]/g, '').replace(/s$/, '');
+function bestPrices(name) {
+  const key = priceKey(name);
+  const latest = new Map(); // one entry per shop: the most recent price seen there
+  for (const p of store.list('price').filter((p) => p.item === key)) {
+    const cur = latest.get(p.shop);
+    if (!cur || p.date > cur.date) latest.set(p.shop, p);
+  }
+  return [...latest.values()].sort((a, b) => a.price - b.price);
+}
+function priceHint(name) {
+  const best = bestPrices(name);
+  if (!best.length) return '';
+  const shown = best.slice(0, 2).map((p, i) => `<b class="${i === 0 ? 'cheap' : ''}">${esc(p.shop)} ${esc(money(p.price))}</b>`).join(' · ');
+  return `<span class="phint">💶 ${shown}</span>`;
+}
+function recordPrice(name, shop, price) {
+  if (!shop || !(price > 0)) return;
+  const key = priceKey(name);
+  const same = store.list('price').find((p) => p.item === key && p.shop === shop && p.date === iso(today()));
+  store.put({ ...(same || { kind: 'price' }), item: key, label: name.trim(), shop, price, date: iso(today()) });
+}
+function offersRow(list) {
+  const withUrl = shops(list).filter((s) => s.url);
+  if (!withUrl.length) return '';
+  return `<div class="filters offers">
+    <span class="olabel">📰 This week's offers</span>
+    ${withUrl.map((s) => `<a class="chipbtn" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.name)}</a>`).join('')}
+  </div>`;
+}
+function priceFields(name, g) {
+  const best = bestPrices(name);
+  return `<div class="grid2">
+      <label class="field"><span>Price paid (€)</span><input name="price" inputmode="decimal" placeholder="0,00"></label>
+      <label class="field"><span>In which shop</span><select name="priceShop"><option value="">—</option>${priceShops().map((sh) => `<option ${sh === (g.lastShop || state.lastShop) ? 'selected' : ''}>${esc(sh)}</option>`).join('')}</select></label>
+    </div>
+    ${best.length ? `<p class="small muted" style="margin:-4px 0 12px">Seen before: ${best.map((p) => `${esc(p.shop)} <b>${esc(money(p.price))}</b>`).join(' · ')} <button type="button" class="btn ghost small" data-act="clearPrices" data-name="${esc(name)}">clear</button></p>` : '<p class="small muted" style="margin:-4px 0 12px">Fill these in as you shop and the app will remember where this is cheapest.</p>'}`;
+}
+
 /* ---------------- settings ---------------- */
 const LS_SETTINGS = 'ok.settings';
 const LS_ITEMS = 'ok.items';
 const settings = Object.assign(
-  { nameA: 'Me', nameB: 'My wife', me: 'A', weekStart: 1, household: '', firebase: null, pendingUpload: false },
+  { nameA: 'Me', nameB: 'My wife', me: 'A', weekStart: 1, household: '', firebase: null, pendingUpload: false, shops: null },
   JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}')
 );
 const saveSettings = () => localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
@@ -331,7 +389,8 @@ function viewShop() {
   }
   html += `<button class="btn block" data-act="editTrip" data-date="${t}">+ Plan a shopping trip</button></div>`;
 
-  html += `<h2>To buy</h2>
+  html += `<h2>Offers near you</h2>${offersRow('grocery')}
+    <h2>To buy</h2>
     <form class="addbar" data-form="addGrocery" autocomplete="off">
       <input id="gName" name="name" placeholder="Add item, e.g. Tomatoes" enterkeyhint="done" required>
       <input id="gQty" name="qty" placeholder="Qty">
@@ -361,9 +420,10 @@ function viewShop() {
 }
 function groceryRow(g) {
   const from = [g.forMeal, g.createdBy ? `added by ${personName(g.createdBy)}` : ''].filter(Boolean).join(' · ');
+  const hint = priceHint(g.name);
   return `<div class="gitem">
     <button class="check ${g.checked ? 'on' : ''}" data-act="toggleGrocery" data-id="${g.id}" aria-label="Toggle">${g.checked ? '✓' : ''}</button>
-    <button class="gname ${g.checked ? 'done' : ''}" data-act="toggleGrocery" data-id="${g.id}">${esc(g.name)}${from ? `<span class="from">${esc(from)}</span>` : ''}</button>
+    <button class="gname ${g.checked ? 'done' : ''}" data-act="toggleGrocery" data-id="${g.id}">${esc(g.name)}${from ? `<span class="from">${esc(from)}</span>` : ''}${hint}</button>
     <span class="qty">${esc(g.qty || '')}</span>
     <button class="more" data-act="editGrocery" data-id="${g.id}" aria-label="Edit">⋯</button>
   </div>`;
@@ -379,6 +439,7 @@ function viewDrug() {
     <button class="chipbtn ${f === 'all' ? 'on' : ''}" data-act="drugStore" data-s="all">All</button>
     ${DRUG_STORES.map((s) => `<button class="chipbtn ${f === s ? 'on' : ''}" data-act="drugStore" data-s="${esc(s)}">${esc(s)} <small>${count(s) || ''}</small></button>`).join('')}
   </div>
+  ${offersRow('drug')}
   <p class="small muted" style="margin:0 4px 10px">${f === 'all' ? 'Tap a shop when you are in it to see only what to buy there.' : `Showing what to buy at <b>${esc(f)}</b> (and items for any shop).`}</p>
   <form class="card" data-form="addDrug" autocomplete="off" style="padding:10px">
     <div class="addbar">
@@ -410,9 +471,10 @@ function viewDrug() {
 }
 function drugRow(g) {
   const meta = [g.size && `Size ${g.size}`, g.note].filter(Boolean).join(' · ');
+  const hint = priceHint(g.name);
   return `<div class="gitem">
     <button class="check ${g.checked ? 'on' : ''}" data-act="toggleDrug" data-id="${g.id}" aria-label="Toggle">${g.checked ? '✓' : ''}</button>
-    <button class="gname ${g.checked ? 'done' : ''}" data-act="toggleDrug" data-id="${g.id}">${esc(g.name)}${meta ? `<span class="from">${esc(meta)}</span>` : ''}</button>
+    <button class="gname ${g.checked ? 'done' : ''}" data-act="toggleDrug" data-id="${g.id}">${esc(g.name)}${meta ? `<span class="from">${esc(meta)}</span>` : ''}${hint}</button>
     <span class="qty">${esc(g.qty || '')} ${g.store && g.store !== 'any' ? `<span class="chip store">${esc(g.store)}</span>` : ''}</span>
     <button class="more" data-act="editDrug" data-id="${g.id}" aria-label="Edit">⋯</button>
   </div>`;
@@ -543,6 +605,16 @@ function viewSettings() {
       </form></details>
   </div>
 
+  <h2>Shops &amp; offer links</h2>
+  <div class="card">
+    <p class="small muted" style="margin-top:0">These shops appear as offer buttons on your lists, and as the shops the app remembers prices for. One line per shop: <code>Name | link | grocery/drug/both</code>. Leave the link empty for a shop with no offers page.</p>
+    <form data-form="shops">
+      <label class="field"><textarea name="shops" style="min-height:150px">${esc((settings.shops || DEFAULT_SHOPS).map((s) => `${s.name} | ${s.url} | ${s.list}`).join('\n'))}</textarea></label>
+      <div class="sheet-actions"><button class="btn primary">Save shops</button><button type="button" class="btn" data-act="resetShops">Reset to Dresden defaults</button></div>
+    </form>
+    <p class="small muted" style="margin-bottom:0">${store.list('price').length} remembered price${store.list('price').length === 1 ? '' : 's'}.</p>
+  </div>
+
   <h2>Install on your phone</h2>
   <div class="card small">
     <b>iPhone (Safari):</b> tap the Share button <span aria-hidden="true">⬆️</span> → <b>Add to Home Screen</b>.<br><br>
@@ -664,6 +736,7 @@ function editGrocery(id) {
       <label class="field"><span>Quantity</span><input name="qty" value="${esc(g.qty || '')}"></label>
     </div>
     <label class="field"><span>Aisle</span><select name="category">${CATEGORIES.map((c) => `<option ${c === (g.category || 'Other') ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    ${priceFields(g.name, g)}
     <div class="sheet-actions">
       <button class="btn primary" value="save">Save</button>
       <button class="btn danger" value="delete" formnovalidate>Delete</button>
@@ -671,6 +744,8 @@ function editGrocery(id) {
     </div>`,
   (action, d) => {
     if (action === 'delete') return store.del(id);
+    recordPrice(d.name, d.priceShop, parseAmount(d.price));
+    if (d.priceShop) state.lastShop = d.priceShop;
     store.put({ ...g, name: d.name.trim(), qty: d.qty.trim(), category: d.category });
   });
 }
@@ -716,6 +791,7 @@ function editDrug(id) {
       <label class="field"><span>Where to buy</span>${drugStoreSelect(g.store)}</label>
     </div>
     <label class="field"><span>Note</span><input name="note" value="${esc(g.note || '')}" placeholder="e.g. brand, colour, on offer"></label>
+    ${priceFields(g.name, g)}
     <div class="sheet-actions">
       <button class="btn primary" value="save">Save</button>
       <button class="btn danger" value="delete" formnovalidate>Delete</button>
@@ -723,6 +799,8 @@ function editDrug(id) {
     </div>`,
   (action, d) => {
     if (action === 'delete') return store.del(id);
+    recordPrice(d.name, d.priceShop, parseAmount(d.price));
+    if (d.priceShop) state.lastShop = d.priceShop;
     store.put({ ...g, name: d.name.trim(), qty: d.qty.trim(), size: d.size.trim(), section: d.section, store: d.store, note: d.note.trim() });
   });
 }
@@ -1002,6 +1080,13 @@ document.addEventListener('click', (e) => {
     editExpense: () => editExpense(id),
     openImage: () => openImage(el.dataset.img),
     exportCsv,
+    clearPrices: () => {
+      const key = priceKey(el.dataset.name);
+      for (const pr of store.list('price').filter((x) => x.item === key)) store.del(pr.id);
+      toast('Prices forgotten');
+      if (sheet.open) sheet.close();
+    },
+    resetShops: () => { settings.shops = null; saveSettings(); toast('Links reset'); render(); },
   };
   actions[act]?.();
 });
@@ -1032,6 +1117,13 @@ document.addEventListener('submit', (e) => {
     saveSettings();
     state.weekStart = startOfWeek(today(), settings.weekStart);
     toast('Saved'); render();
+  } else if (form.dataset.form === 'shops') {
+    const list = d.shops.split('\n').map((line) => {
+      const [name, url = '', kind = 'grocery'] = line.split('|').map((x) => x.trim());
+      return name ? { name, url, list: ['grocery', 'drug', 'both'].includes(kind) ? kind : 'grocery' } : null;
+    }).filter(Boolean);
+    if (!list.length) return alert('Add at least one shop, e.g. "Lidl | https://www.lidl.de/prospekte | grocery".');
+    settings.shops = list; saveSettings(); toast('Saved'); render();
   } else if (form.dataset.form === 'firebase') {
     const cfg = parseConfig(d.cfg);
     if (!cfg) return alert('Could not read that config. Paste the whole firebaseConfig = { ... } block.');

@@ -1,5 +1,5 @@
 // Offline support: always try the network, keep a cached copy for when there is no connection.
-const CACHE = 'our-kitchen-v2';
+const CACHE = 'our-kitchen-v3';
 const SHELL = [
   './index.html', './app.css', './app.js', './config.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'

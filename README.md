@@ -9,6 +9,8 @@ A small app you install on both phones (Android and iPhone) to plan the week's m
 - **Receipts.** Take a photo of a receipt (or upload a picture, screenshot or small PDF). Photos are shrunk automatically and shared with your partner.
 - **Expenses.** Track spending at dm, Rossmann, Müller, the Apotheke and other shops. You get monthly totals for drugstores, Apotheke and other shops, totals per shop, who paid, how much was for the baby, and year-to-date totals. *Export CSV* gives you the year's expenses for your tax return (Steuererklärung).
 - **Recipes.** Save family recipes with their ingredients. When you plan a recipe, its ingredients go onto the grocery list in one tap. Or tap **Add week's ingredients** to add a whole week's ingredients at once.
+- **Offers near you.** One-tap links to this week's offers at Lidl, Netto, REWE, Konsum, Aldi, dm, Rossmann and Müller, plus a page with all Dresden leaflets. Every link is editable in Settings → *Shops & offer links*.
+- **Price memory.** When you edit an item you can note what you paid and where. The list then shows the cheapest shop you've seen for it, e.g. *Netto 0,89 € · Lidl 1,05 €*, with the cheapest in green. After a few shops it knows the real prices of the things you actually buy.
 - **Calendar reminders.** The 📆 button adds a cooking slot or shopping trip to the phone's calendar, with a reminder 30 minutes before.
 - Works offline, has a dark mode, and has no ads or accounts. Backup export/import is in Settings.
 
@@ -48,6 +50,10 @@ Then link the two phones:
 The badge at the top right shows **✅ Synced**. Changes appear on the other phone within a second or two. Changes made offline sync when the phone is back online.
 
 > The household code is the key to your data. Anyone who has the app link **and** the code can see and edit your list, so share it only with your partner. The Firebase config in `config.js` is not a secret.
+
+## Why there's no automatic price comparison
+
+There is no official API for Bring!, kaufDA, Lidl, Netto, REWE or Konsum, and browsers block a web app from reading those sites directly (CORS). Live prices would mean a paid scraping service plus a server to run it, which breaks whenever a shop changes its site. The offer links and the price memory give the same answer without any of that.
 
 ## Android app (APK)
 
