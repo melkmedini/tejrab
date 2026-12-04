@@ -51,6 +51,18 @@ The badge at the top right shows **✅ Synced**. Changes appear on the other pho
 
 > The household code is the key to your data. Anyone who has the app link **and** the code can see and edit your list, so share it only with your partner. The Firebase config in `config.js` is not a secret.
 
+## Testing and releasing
+
+`node tests/smoke.mjs` runs the whole app in a headless browser and checks the things
+that matter: meal planning, recipe ingredients reaching the right aisles, the grocery
+and drugstore lists, remembered prices, receipt photos, expense totals, and that
+everything survives a restart. It needs Playwright and serves the files from disk, so
+no web server is required.
+
+A `/release` skill lives in `.claude/skills/release/`. In a Claude Code session on this
+repo, asking to release runs the smoke test, bumps the offline cache, pushes to `main`,
+waits for the Android build and hands over the finished APK.
+
 ## Why there's no automatic price comparison
 
 There is no official API for Bring!, kaufDA, Lidl, Netto, REWE or Konsum, and browsers block a web app from reading those sites directly (CORS). Live prices would mean a paid scraping service plus a server to run it, which breaks whenever a shop changes its site. The offer links and the price memory give the same answer without any of that.
